@@ -1,7 +1,8 @@
-import { mkdir } from "node:fs/promises";
 import { Database, SQLiteError, type Changes } from "bun:sqlite";
-
+import _debug from "debug";
 import type { IAppItemFullDetail as AppInfo } from "google-play-scraper";
+
+const debugSQL = _debug("store:sql");
 
 // prepare sql statements
 
@@ -100,6 +101,10 @@ const CREATE_TABLE_SQL = /*sql*/`
 
 const GET_APP_INFO_SQL = /*sql*/ `
 	SELECT * FROM playstore_app WHERE app_id = $app_id;
+`;
+
+const GET_ALL_APP_INFOS_SQL = /*sql*/ `
+	SELECT * FROM playstore_app ORDER BY updated DESC;
 `;
 
 const UPSERT_APP_INFO_SQL = /*sql*/ `
@@ -236,7 +241,7 @@ function toDbParams(info: AppInfo) {
 		$histogram: jsonOrNull(info.histogram),
 		$categories: jsonOrNull(info.categories),
 		$screenshots: jsonOrNull(info.screenshots),
-		$features: jsonOrNull(info.features),
+		$features: jsonOrNull((info as any).features),
 		$comments: jsonOrNull(info.comments),
 
 		// schema has NOT NULL DEFAULT, so ensure values here
@@ -249,7 +254,7 @@ function toDbParams(info: AppInfo) {
 
 		$android_version: info.androidVersion ?? null,
 		$android_version_text: info.androidVersionText ?? null,
-		$android_max_version: info.androidMaxVersion ?? null,
+		$android_max_version: (info as any).androidMaxVersion ?? null,
 
 		$developer: info.developer ?? null,
 		$developer_id: info.developerId ?? null,
@@ -261,7 +266,7 @@ function toDbParams(info: AppInfo) {
 		$developer_legal_email: info.developerLegalEmail ?? null,
 		$developer_legal_address: info.developerLegalAddress ?? null,
 		$developer_legal_phone_number: info.developerLegalPhoneNumber ?? null,
-		$privacy_policy: info.privacyPolicy ?? null,
+		$privacy_policy: (info as any).privacyPolicy ?? null,
 
 		$genre: info.genre ?? null,
 		$genre_id: info.genreId ?? null,
@@ -270,15 +275,15 @@ function toDbParams(info: AppInfo) {
 
 		$ad_supported: boolOrNull(info.adSupported),
 		$preregister: boolOrNull(info.preregister),
-		$early_access_enabled: boolOrNull(info.earlyAccessEnabled),
-		$editors_choice: boolOrNull(info.editorsChoice),
+		$early_access_enabled: boolOrNull((info as any).earlyAccessEnabled),
+		$editors_choice: boolOrNull((info as any).editorsChoice),
 		$is_available_in_play_pass: boolOrNull(info.isAvailableInPlayPass),
 
 		$icon: info.icon ?? null,
 		$header_image: info.headerImage ?? null,
 		$video: info.video ?? null,
 		$video_image: info.videoImage ?? null,
-		$preview_video: info.previewVideo ?? null,
+		$preview_video: (info as any).previewVideo ?? null,
 
 		$released: info.released ?? null,
 		$updated: info.updated ?? null,
@@ -290,6 +295,7 @@ function toDbParams(info: AppInfo) {
 
 export function prepareTable(db: Database) {
 	try {
+		debugSQL(CREATE_TABLE_SQL);
 		db.run(CREATE_TABLE_SQL);
 	} catch (err) {
 		if (err instanceof SQLiteError) {
@@ -302,15 +308,21 @@ export function prepareTable(db: Database) {
 }
 
 export const getAppInfo = (db: Database, appId: string): AppInfo | null => {
-	const _getAppInfo = db.prepare<AppInfo, { $app_id: string }>(GET_APP_INFO_SQL);
-	return _getAppInfo.get({ $app_id: appId });
+	debugSQL(GET_APP_INFO_SQL);
+	const result = db.query<AppInfo, { $app_id: string }>(GET_APP_INFO_SQL).get({ $app_id: appId });
+	return result ?? null;
 }
 
+export const getAllAppInfos = (db: Database): AppInfo[] => {
+	debugSQL(GET_ALL_APP_INFOS_SQL);
+	return db.query<AppInfo, []>(GET_ALL_APP_INFOS_SQL).all();
+}
 
 export const upsertAppInfos = (db: Database, appInfo: AppInfo | AppInfo[]): Changes[] => {
 	const runTx = db.transaction((appInfo: AppInfo | AppInfo[]) => {
 		const infos = Array.isArray(appInfo) ? appInfo : [appInfo];
 		return infos.map((appInfo) => {
+			debugSQL(UPSERT_APP_INFO_SQL);
 			const _upsertAppInfo = db.prepare(UPSERT_APP_INFO_SQL);
 			return _upsertAppInfo.run(toDbParams(appInfo));
 		});
